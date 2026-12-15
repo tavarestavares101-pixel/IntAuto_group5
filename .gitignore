@@ -1,5 +1,9 @@
-﻿
-*.zip
+﻿*.zip
 *2023_Cars_Raw.csv
-*2023_Cars_Clean.csv
+*2023_Cars_Clean*.csv
 *cars_sample_250k.csv
+
+*.xlsx
+*.xls
+*.csv
+.ipynb_checkpoints/
