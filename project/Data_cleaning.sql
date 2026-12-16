@@ -34,14 +34,17 @@ SELECT
     sum(case when used_in_calculation = 1 then 1 else 0 end) as validated,
     sum(case when used_in_calculation = 1 and distance_km > 1000 then 1 else 0 end) as over_1000km,
     sum(case when used_in_calculation = 1 and distance_km > 1000
-        and fuel_l is not null and m_kg is not null and ec_cm3 is not null
+        
+		and fuel_l is not null and m_kg is not null and ec_cm3 is not null
         and ep_kw is not null and ewltp_g_km is not null
         and trim(mk) <> '' and trim(cn) <> '' and trim(ft) <> '' and trim(fm) <> ''
         then 1 else 0 end) as no_missing
+
 FROM cars_raw;
 
 
--- Filtrar carros validados, com mais de 1000km e sem dados em falta
+
+--Filtrar carros validados, com mais de 1000km e sem dados em falta
 
 DROP TABLE IF EXISTS cars_step1;
 
@@ -65,7 +68,7 @@ select mk, count(*) as cars from cars_step1
 where mk ILIKE '%VOLKS%' or mk = 'VW' group by mk order by cars desc;
 
 
--- uniformizar nomes de marcas e modelos (juntar variações)
+-- uniformizar nomes de marcas e modelos 
 
 DROP TABLE IF EXISTS cars_step3;
 DROP TABLE IF EXISTS cars_step2;
@@ -184,8 +187,7 @@ FROM cars_step5 c
 JOIN (
     select powertrain, avg(wltp_ok / ewltp_g_km) as a
     from cars_step5 where wltp_ok is not null
-    group by powertrain
-) f on c.powertrain = f.powertrain;
+    group by powertrain) f on c.powertrain = f.powertrain;
 
 ---confirmar se ficou tudo preenchido
 select
@@ -239,8 +241,6 @@ FROM cars_clean GROUP BY model_group, powertrain;
 
 select count(*) as rows from cars_by_model;
 
-
--- ver os gaps principais
 
 -- gap geral por motor
 SELECT powertrain, COUNT(*) AS cars,
