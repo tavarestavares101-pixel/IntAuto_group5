@@ -1,13 +1,9 @@
--- 01_cleaning.sql
+-- Data_cleaning.sql
 -- Limpeza dados EEA 2023 - PostgreSQL (Grupo 5)
 
 
---DROP VIEW  IF EXISTS cars_export;
---DROP TABLE IF EXISTS cars_clean, cars_by_model,
-                    -- cars_step1, cars_step2, cars_step3,
-                   --  cars_step4, cars_step5, cars_step6;
-
-
+DROP VIEW IF EXISTS cars_export;
+DROP TABLE IF EXISTS cars_clean, cars_by_model, cars_step1, cars_step2, cars_step3, cars_step4, cars_step5, cars_step6;
 
 
 -- Criar a tabela inicial com as colunas do CSV
@@ -26,283 +22,280 @@ CREATE TABLE IF NOT EXISTS cars_raw (
     used_in_calculation INT
 );
 
--- Import feito pelo pgAdmin (ou psql):
--- \copy cars_raw FROM '2023_Cars_Raw.csv' WITH (FORMAT csv, HEADER true, NULL 'NULL', ENCODING 'UTF8')
+-- Import feito pelo pgAdmin:
+--copy cars_raw FROM '2023_Cars_Raw.csv' WITH (FORMAT csv, HEADER true, NULL 'NULL', ENCODING 'UTF8');
 
--- Ver quantas linhas vieram no total 
-SELECT COUNT(*) AS raw_rows FROM cars_raw;
+-- ver quantas linhas vieram no total 
+select count(*) as raw_rows from cars_raw;
 
--- Ver o funil de filtragem básico para o relatório
+-- ver quantos carros sobram em cada filtro
+
 SELECT
     COUNT(*) AS total,
-    COUNT(*) FILTER (WHERE used_in_calculation = 1) AS validated,
-    COUNT(*) FILTER (WHERE used_in_calculation = 1 AND distance_km > 1000) AS over_1000km,
-    COUNT(*) FILTER (WHERE used_in_calculation = 1 AND distance_km > 1000
-                       AND fuel_l IS NOT NULL AND m_kg IS NOT NULL 
-                       AND ec_cm3 IS NOT NULL AND ep_kw IS NOT NULL 
-                       AND ewltp_g_km IS NOT NULL 
-                       AND TRIM(mk) <> '' AND TRIM(cn) <> '' AND TRIM(ft) <> '' AND TRIM(fm) <> '') AS no_missing
+    sum(case when used_in_calculation = 1 then 1 else 0 end) as validated,
+    sum(case when used_in_calculation = 1 and distance_km > 1000 then 1 else 0 end) as over_1000km,
+    sum(case when used_in_calculation = 1 and distance_km > 1000
+        and fuel_l is not null and m_kg is not null and ec_cm3 is not null
+        and ep_kw is not null and ewltp_g_km is not null
+        and trim(mk) <> '' and trim(cn) <> '' and trim(ft) <> '' and trim(fm) <> ''
+        then 1 else 0 end) as no_missing
 FROM cars_raw;
 
 
---  Filtrar carros validados, com mais de 1000km e sem dados em falta
+-- Filtrar carros validados, com mais de 1000km e sem dados em falta
+
 DROP TABLE IF EXISTS cars_step1;
 
 CREATE TABLE cars_step1 AS
-SELECT vehicle_id, fuel_l, distance_km, dist_cd_eng_off_km, dist_cd_eng_on_km, 
-       grid_energy_kwh, country, mk, cn, m_kg, mt_kg, ewltp_g_km, ft, fm,
-       ec_cm3, ep_kw, reg_year, fuel_consumption_wltp, electric_range_km
+SELECT vehicle_id, fuel_l, distance_km, dist_cd_eng_off_km, dist_cd_eng_on_km,
+    grid_energy_kwh, country, mk, cn, m_kg, mt_kg, ewltp_g_km, ft, fm,
+    ec_cm3, ep_kw, reg_year, fuel_consumption_wltp, electric_range_km
 FROM cars_raw
 WHERE used_in_calculation = 1
-  AND distance_km > 1000
-  AND fuel_l IS NOT NULL AND m_kg IS NOT NULL AND ec_cm3 IS NOT NULL 
-  AND ep_kw IS NOT NULL AND ewltp_g_km IS NOT NULL
-  AND TRIM(mk) <> '' AND TRIM(cn) <> '' AND TRIM(ft) <> '' AND TRIM(fm) <> '';
+    and distance_km > 1000
+    and fuel_l is not null and m_kg is not null and ec_cm3 is not null
+    and ep_kw is not null and ewltp_g_km is not null
+    and trim(mk) <> '' and trim(cn) <> '' and trim(ft) <> '' and trim(fm) <> '';
 
-SELECT COUNT(*) AS step1_rows FROM cars_step1;    -- 6 418 481
-
-
--- Teste rápido para ver as diferentes formas como a Volkswagen aparece escrita
-SELECT mk, COUNT(*) AS cars FROM cars_step1
-WHERE mk ILIKE '%VOLKS%' OR mk = 'VW' GROUP BY mk ORDER BY cars DESC;
+select count(*) as step1_rows from cars_step1; --6 418 481
 
 
---  Uniformizar nomes de marcas e modelos (juntar variações)
+-- teste rápido para ver as diferentes formas como a Volkswagen aparece escrita
+
+select mk, count(*) as cars from cars_step1
+where mk ILIKE '%VOLKS%' or mk = 'VW' group by mk order by cars desc;
+
+
+-- uniformizar nomes de marcas e modelos (juntar variações)
+
 DROP TABLE IF EXISTS cars_step3;
 DROP TABLE IF EXISTS cars_step2;
 
 CREATE TABLE cars_step2 AS
-WITH prep AS (
-    SELECT *,
-        REGEXP_REPLACE(UPPER(TRIM(mk)), '\s+', ' ', 'g') AS b,
-        REGEXP_REPLACE(TRANSLATE(REGEXP_REPLACE(UPPER(TRIM(mk)), '\s+', ' ', 'g'), 'ŠËÉ', 'SEE'), '[^A-Z]', '', 'g') AS k,
-        REGEXP_REPLACE(UPPER(TRIM(cn)), '\s+', ' ', 'g') AS cn_clean,
-        REGEXP_REPLACE(UPPER(cn), '[^A-Z0-9]', '', 'g') AS cn_key
-    FROM cars_step1
-),
-cleaned AS (
-    SELECT *,
-        CASE
-            WHEN k LIKE '%VOLKSWAGEN%' OR k = 'VW' THEN 'VOLKSWAGEN'
-            WHEN k LIKE '%KODA' THEN 'SKODA'
-            WHEN k LIKE 'MERCEDES%' THEN 'MERCEDES-BENZ'
-            WHEN k LIKE 'CITROEN%' OR k = 'AUTOMOBILESCITROEN' THEN 'CITROEN'
-            WHEN k = 'BMWI' THEN 'BMW'
-            WHEN k LIKE 'MGROEWE%' THEN 'MG'
-            WHEN k LIKE 'FORD%' THEN 'FORD'
-            WHEN k LIKE 'OPEL%' THEN 'OPEL'
-            WHEN k LIKE 'MITSUBISHI%' THEN 'MITSUBISHI'
-            WHEN k LIKE 'PORSCHE%' THEN 'PORSCHE'
-            WHEN k LIKE 'RENAULT%' THEN 'RENAULT'
-            WHEN k LIKE 'VOLVO%' THEN 'VOLVO'
-            WHEN k LIKE 'AUDI%' THEN 'AUDI'
-            WHEN k LIKE 'DS%' THEN 'DS'
-            WHEN k LIKE 'LANDROVER%' THEN 'LAND ROVER'
-            WHEN k LIKE 'MAZDA%' THEN 'MAZDA'
-            WHEN k LIKE 'BENTLEY%' THEN 'BENTLEY'
-            WHEN k LIKE 'SSANGYONG%' THEN 'SSANGYONG'
-            ELSE b
-        END AS mk_clean
-    FROM prep
-)
-SELECT *, mk_clean || ' | ' || cn_key AS model_group FROM cleaned;
-
--- Tirar as colunas auxiliares que já não fazem falta
-ALTER TABLE cars_step2 DROP COLUMN b, DROP COLUMN k;
+select *, mk_clean || ' | ' || cn_key as model_group
+from (
+    select *,
+        REGEXP_REPLACE(UPPER(TRIM(cn)), '\s+', ' ', 'g') as cn_clean,
+        REGEXP_REPLACE(UPPER(cn), '[^A-Z0-9]', '', 'g') as cn_key,
+        case
+            when upper(mk) like '%VOLKSWAGEN%' or upper(trim(mk)) = 'VW' then 'VOLKSWAGEN'
+            when upper(mk) like '%KODA%' then 'SKODA'
+            when upper(mk) like '%MERCEDES%' then 'MERCEDES-BENZ'
+            when upper(mk) like '%CITRO%' then 'CITROEN'
+            when upper(replace(mk, ' ', '')) = 'BMWI' then 'BMW'
+            when upper(replace(mk, ' ', '')) like 'MGROEWE%' then 'MG'
+            when upper(mk) like 'FORD%' then 'FORD'
+            when upper(mk) like 'OPEL%' then 'OPEL'
+            when upper(mk) like 'MITSUBISHI%' then 'MITSUBISHI'
+            when upper(mk) like 'PORSCHE%' then 'PORSCHE'
+            when upper(mk) like 'RENAULT%' then 'RENAULT'
+            when upper(mk) like 'VOLVO%' then 'VOLVO'
+            when upper(mk) like 'AUDI%' then 'AUDI'
+            when upper(mk) like 'DS%' then 'DS'
+            when upper(replace(mk, ' ', '')) like 'LANDROVER%' then 'LAND ROVER'
+            when upper(mk) like 'MAZDA%' then 'MAZDA'
+            when upper(mk) like 'BENTLEY%' then 'BENTLEY'
+            when upper(mk) like 'SSANGYONG%' then 'SSANGYONG'
+            else upper(trim(mk))
+        end as mk_clean
+    from cars_step1
+) sub;
 
 SELECT COUNT(*) AS cars, COUNT(DISTINCT mk) AS makes_before, COUNT(DISTINCT mk_clean) AS makes_after,
-       COUNT(DISTINCT mk || '|' || cn) AS models_before, COUNT(DISTINCT model_group) AS models_after
+    COUNT(DISTINCT mk || '|' || cn) AS models_before, COUNT(DISTINCT model_group) AS models_after
 FROM cars_step2;
 
 
---  Classificar motor (powertrain), calcular consumo real e tirar valores impossíveis
-DROP TABLE IF EXISTS cars_step3;
+-- Classificar motor, calcular consumo real e tirar valores impossíveis
+drop table if exists cars_step3;
 
-CREATE TABLE cars_step3 AS
-WITH calc AS (
-    SELECT *,
-        LOWER(TRIM(ft)) AS ft_clean,
-        UPPER(TRIM(fm)) AS fm_clean,
-        CASE
-            WHEN UPPER(TRIM(fm)) = 'P' AND LOWER(ft) LIKE '%petrol%' THEN 'PHEV_petrol'
-            WHEN UPPER(TRIM(fm)) = 'P' AND LOWER(ft) LIKE '%diesel%' THEN 'PHEV_diesel'
-            WHEN LOWER(ft) LIKE '%petrol%' THEN 'Petrol_ICE_HEV'
-            WHEN LOWER(ft) LIKE '%diesel%' THEN 'Diesel_ICE_HEV'
-            ELSE 'Other'
-        END AS powertrain,
-        100.0 * fuel_l / distance_km AS y_real,
-        ep_kw / m_kg AS power_to_mass
-    FROM cars_step2
-)
-SELECT * FROM calc
-WHERE powertrain <> 'Other'
-  AND fuel_l > 0 AND ewltp_g_km > 0
-  AND m_kg BETWEEN 500 AND 4500
-  AND ec_cm3 BETWEEN 500 AND 8000
-  AND ep_kw BETWEEN 20 AND 1000
-  AND ((powertrain IN ('Petrol_ICE_HEV', 'Diesel_ICE_HEV') AND y_real BETWEEN 2 AND 30)
-    OR (powertrain IN ('PHEV_petrol', 'PHEV_diesel') AND y_real > 0 AND y_real <= 30));
+create table cars_step3 as
+select *
+from (
+    select *,
+        lower(trim(ft)) as ft_clean,
+        upper(trim(fm)) as fm_clean,
+        case
+            when upper(trim(fm)) = 'P' and lower(ft) like '%petrol%' then 'PHEV_petrol'
+            when upper(trim(fm)) = 'P' and lower(ft) like '%diesel%' then 'PHEV_diesel'
+            when lower(ft) like '%petrol%' then 'Petrol_ICE_HEV'
+            when lower(ft) like '%diesel%' then 'Diesel_ICE_HEV'
+            else 'Other'
+        end as powertrain,
+        100.0 * fuel_l / distance_km as y_real,
+        ep_kw / m_kg as power_to_mass
+    from cars_step2
+) calc
+where powertrain <> 'Other'
+    and fuel_l > 0 and ewltp_g_km > 0
+    and m_kg between 500 and 4500
+    and ec_cm3 between 500 and 8000
+    and ep_kw between 20 and 1000
+    and ((powertrain in ('Petrol_ICE_HEV', 'Diesel_ICE_HEV') and y_real between 2 and 30)
+        or (powertrain in ('PHEV_petrol', 'PHEV_diesel') and y_real > 0 and y_real <= 30));
 
 SELECT COUNT(*) AS step3_rows FROM cars_step3;
 
 
---  Verificar se há carros repetidos e contar por tipo de motor
-SELECT COUNT(*) AS rows, COUNT(DISTINCT vehicle_id) AS different_vehicles FROM cars_step3;
+-- Verificar se há carros repetidos e contar por tipo de motor
+select count(*) as rows, count(distinct vehicle_id) as different_vehicles from cars_step3;
 
-SELECT powertrain, COUNT(*) AS cars FROM cars_step3 GROUP BY powertrain ORDER BY cars DESC;
+select powertrain, count(*) as cars from cars_step3 group by powertrain order by cars desc;
 
 -- Índices para as próximas queries não demorarem tanto
+
 CREATE INDEX IF NOT EXISTS idx_step3_powertrain ON cars_step3 (powertrain);
 CREATE INDEX IF NOT EXISTS idx_step3_mk ON cars_step3 (mk_clean);
 
-DROP TABLE IF EXISTS cars_step4;
-DROP TABLE IF EXISTS cars_step5;
+
+drop table if exists cars_step1, cars_step2, cars_step5;
 
 
--- Validar o WLTP oficial cruzando com o CO2
+
 CREATE TABLE cars_step5 AS
-SELECT *,
-       CASE WHEN ewltp_g_km / NULLIF(fuel_consumption_wltp, 0) BETWEEN 18 AND 30 THEN fuel_consumption_wltp END AS wltp_ok
-FROM cars_step3;
+select *,
+    case when fuel_consumption_wltp > 0 and (ewltp_g_km / fuel_consumption_wltp) between 18 and 30
+        then fuel_consumption_wltp
+        else null
+    end as wltp_ok
+from cars_step3;
 
--- Ver quantos valores WLTP estão em falta, errados ou certos
-SELECT COUNT(*) FILTER (WHERE fuel_consumption_wltp IS NULL) AS wltp_missing,
-       COUNT(*) FILTER (WHERE fuel_consumption_wltp IS NOT NULL AND wltp_ok IS NULL) AS wltp_wrong,
-       COUNT(*) FILTER (WHERE wltp_ok IS NOT NULL) AS wltp_good
+-- ver quantos valores WLTP estão em falta, errados ou certos
+SELECT
+    sum(case when fuel_consumption_wltp is null then 1 else 0 end) as wltp_missing,
+    sum(case when fuel_consumption_wltp is not null and wltp_ok is null then 1 else 0 end) as wltp_wrong,
+    sum(case when wltp_ok is not null then 1 else 0 end) as wltp_good
 FROM cars_step5;
 
--- Calcular o fator 'a' para estimar os WLTP que faltam
-SELECT powertrain, 
-       SUM(wltp_ok * ewltp_g_km) / SUM(ewltp_g_km ^ 2) AS a,
-       SUM(ewltp_g_km ^ 2) / SUM(wltp_ok * ewltp_g_km) AS g_co2_per_l100km
-FROM cars_step5 WHERE wltp_ok IS NOT NULL GROUP BY powertrain;
+--Calcular o fator a para estimar os WLTP que faltam
+select powertrain, avg(wltp_ok / ewltp_g_km) as a, avg(ewltp_g_km / wltp_ok) as g_co2_per_l100km
+from cars_step5 where wltp_ok is not null group by powertrain;
 
 
---  Preencher os WLTP em falta/errados e calcular a diferença para o real
+---Preencher os WLTP em falta e errados e calcular a diferença para o real
 DROP TABLE IF EXISTS cars_step6;
 
 CREATE TABLE cars_step6 AS
-WITH f AS (
-    SELECT powertrain, SUM(wltp_ok * ewltp_g_km) / SUM(ewltp_g_km ^ 2) AS a
-    FROM cars_step5 WHERE wltp_ok IS NOT NULL GROUP BY powertrain
-)
 SELECT c.*,
-       COALESCE(c.wltp_ok, f.a * c.ewltp_g_km) AS wltp,
-       (c.wltp_ok IS NULL) AS wltp_imputed,
-       c.y_real - COALESCE(c.wltp_ok, f.a * c.ewltp_g_km) AS delta_y
-FROM cars_step5 c JOIN f USING (powertrain);
+    case when c.wltp_ok is not null then c.wltp_ok else f.a * c.ewltp_g_km end as wltp,
+    case when c.wltp_ok is null then true else false end as wltp_imputed,
+    c.y_real - (case when c.wltp_ok is not null then c.wltp_ok else f.a * c.ewltp_g_km end) as delta_y
+FROM cars_step5 c
+JOIN (
+    select powertrain, avg(wltp_ok / ewltp_g_km) as a
+    from cars_step5 where wltp_ok is not null
+    group by powertrain
+) f on c.powertrain = f.powertrain;
 
--- Confirmar se ficou tudo preenchido
-SELECT COUNT(*) AS cars,
-       COUNT(*) FILTER (WHERE wltp IS NULL) AS still_missing,
-       COUNT(*) FILTER (WHERE wltp_imputed) AS filled
-FROM cars_step6;
+---confirmar se ficou tudo preenchido
+select
+    count(*) as cars,
+    sum(case when wltp is null then 1 else 0 end) as still_missing,
+    sum(case when wltp_imputed = true then 1 else 0 end) as filled
+from cars_step6;
 
+drop table if exists cars_step5;
 
---  Limpeza final de outliers extremos 
-DROP TABLE IF EXISTS cars_clean;
+-- tirar outliers
+drop table if exists cars_clean;
 
 CREATE TABLE cars_clean AS
-WITH lim AS (
-    SELECT powertrain,
-           percentile_cont(0.25) WITHIN GROUP (ORDER BY CASE WHEN powertrain IN ('Petrol_ICE_HEV', 'Diesel_ICE_HEV') THEN y_real / wltp ELSE delta_y END) AS q1,
-           percentile_cont(0.75) WITHIN GROUP (ORDER BY CASE WHEN powertrain IN ('Petrol_ICE_HEV', 'Diesel_ICE_HEV') THEN y_real / wltp ELSE delta_y END) AS q3
-    FROM cars_step6 GROUP BY powertrain
-)
-SELECT c.* FROM cars_step6 c JOIN lim l USING (powertrain)
-WHERE (CASE WHEN c.powertrain IN ('Petrol_ICE_HEV', 'Diesel_ICE_HEV') THEN c.y_real / c.wltp ELSE c.delta_y END)
-      BETWEEN l.q1 - 3 * (l.q3 - l.q1) AND l.q3 + 3 * (l.q3 - l.q1);
+select c.*
+from cars_step6 c
+join (
+    select powertrain, avg(metrica) as media, stddev(metrica) as dp
+    from (
+        select powertrain,
+            case when powertrain in ('Petrol_ICE_HEV', 'Diesel_ICE_HEV') then y_real / wltp else delta_y end as metrica
+        from cars_step6
+    ) aux
+    group by powertrain
+) l on c.powertrain = l.powertrain
+where (case when c.powertrain in ('Petrol_ICE_HEV', 'Diesel_ICE_HEV') then c.y_real / c.wltp else c.delta_y end)
+    between (l.media - 3 * l.dp) and (l.media + 3 * l.dp);
 
 SELECT powertrain, COUNT(*) AS cars FROM cars_clean GROUP BY powertrain ORDER BY cars DESC;
 
 
--- Comparar os carros removidos com os que ficaram
-
-SELECT CASE WHEN k.vehicle_id IS NULL THEN 'removed' ELSE 'kept' END AS status,
-       COUNT(*) AS cars, ROUND(AVG(a.ep_kw)) AS avg_power_kw, ROUND(AVG(a.y_real)::numeric, 2) AS avg_real_consumption
-FROM cars_step6 a LEFT JOIN cars_clean k USING (vehicle_id) GROUP BY status;
-
-
-
---  Top 15 modelos que perderam mais carros no filtro
+-- comparar os carros removidos com os que ficaram
+select case when k.vehicle_id is null then 'removed' else 'kept' end as status,
+    count(*) as cars, round(avg(a.ep_kw)) as avg_power_kw,
+    round(cast(avg(a.y_real) as numeric), 2) as avg_real_consumption
+from cars_step6 a
+left join cars_clean k on a.vehicle_id = k.vehicle_id
+group by status;
 
 
+-- top 15 modelos que perderam mais carros no filtro
 SELECT a.model_group, COUNT(*) AS removed
-FROM cars_step6 a LEFT JOIN cars_clean k USING (vehicle_id)
-WHERE k.vehicle_id IS NULL GROUP BY a.model_group ORDER BY removed DESC LIMIT 15;
+FROM cars_step6 a LEFT JOIN cars_clean k ON a.vehicle_id = k.vehicle_id
+WHERE k.vehicle_id IS NULL
+GROUP BY a.model_group ORDER BY removed DESC LIMIT 15;
 
 
-
---   Tabela agregada por modelo e motor
-
-
+-- tabela agregada por modelo e motor
 DROP TABLE IF EXISTS cars_by_model;
 
 CREATE TABLE cars_by_model AS
-SELECT model_group, powertrain,
-       MIN(mk_clean) AS mk, MIN(cn_clean) AS cn, COUNT(*) AS n_cars,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY y_real) AS median_y_real,
-       percentile_cont(0.75) WITHIN GROUP (ORDER BY y_real) - percentile_cont(0.25) WITHIN GROUP (ORDER BY y_real) AS iqr_y_real,
-       percentile_cont(0.5) WITHIN GROUP (ORDER BY wltp) AS median_wltp,
-       AVG(m_kg) AS avg_m_kg, AVG(ec_cm3) AS avg_ec_cm3, AVG(ep_kw) AS avg_ep_kw, AVG(power_to_mass) AS avg_power_to_mass
+SELECT model_group, powertrain, MIN(mk_clean) AS mk, MIN(cn_clean) AS cn, COUNT(*) AS n_cars,
+    percentile_cont(0.5) within group (order by y_real) as median_y_real,
+    percentile_cont(0.75) within group (order by y_real) - percentile_cont(0.25) within group (order by y_real) as iqr_y_real,
+    percentile_cont(0.5) within group (order by wltp) as median_wltp,
+    avg(m_kg) as avg_m_kg, avg(ec_cm3) as avg_ec_cm3, avg(ep_kw) as avg_ep_kw, avg(power_to_mass) as avg_power_to_mass
 FROM cars_clean GROUP BY model_group, powertrain;
 
-SELECT COUNT(*) AS rows FROM cars_by_model;
+select count(*) as rows from cars_by_model;
 
 
+-- ver os gaps principais
 
-
---   Consultas para análise dos resultados (Gaps)
--- Gap geral por motor
+-- gap geral por motor
 SELECT powertrain, COUNT(*) AS cars,
-       ROUND(AVG(y_real)::numeric, 2) AS avg_real,
-       ROUND(AVG(wltp)::numeric, 2) AS avg_wltp,
-       ROUND((100 * (AVG(y_real) / AVG(wltp) - 1))::numeric, 1) AS gap_pct
+    round(cast(avg(y_real) as numeric), 2) as avg_real,
+    round(cast(avg(wltp) as numeric), 2) as avg_wltp,
+    round(cast(100 * (avg(y_real) / avg(wltp) - 1) as numeric), 1) as gap_pct
 FROM cars_clean GROUP BY powertrain ORDER BY powertrain;
 
--- Gap por marca (só gasolina/gasóleo, mínimo 10k carros)
-SELECT mk_clean AS make, COUNT(*) AS cars,
-       ROUND(AVG(y_real)::numeric, 2) AS avg_real,
-       ROUND(AVG(wltp)::numeric, 2) AS avg_wltp,
-       ROUND((100 * (AVG(y_real) / AVG(wltp) - 1))::numeric, 1) AS gap_pct
-FROM cars_clean WHERE powertrain IN ('Petrol_ICE_HEV', 'Diesel_ICE_HEV')
-GROUP BY mk_clean HAVING COUNT(*) >= 10000 ORDER BY gap_pct DESC;
+-- gap por marca (só gasolina/gasóleo, mínimo 10k carros)
+select mk_clean as make, count(*) as cars,
+    round(cast(avg(y_real) as numeric), 2) as avg_real,
+    round(cast(avg(wltp) as numeric), 2) as avg_wltp,
+    round(cast(100 * (avg(y_real) / avg(wltp) - 1) as numeric), 1) as gap_pct
+from cars_clean where powertrain in ('Petrol_ICE_HEV', 'Diesel_ICE_HEV')
+group by mk_clean having count(*) >= 10000 order by gap_pct desc;
 
--- Gap por país
+-- gap por país
 SELECT country, COUNT(*) AS cars,
-       ROUND((100 * (AVG(y_real) / AVG(wltp) - 1))::numeric, 1) AS gap_pct
+    round(cast(100 * (avg(y_real) / avg(wltp) - 1) as numeric), 1) as gap_pct
 FROM cars_clean WHERE powertrain IN ('Petrol_ICE_HEV', 'Diesel_ICE_HEV')
 GROUP BY country HAVING COUNT(*) >= 10000 ORDER BY gap_pct DESC;
 
--- Gap por ano de registo e motor
-SELECT powertrain, reg_year, COUNT(*) AS cars,
-       ROUND((100 * (AVG(y_real) / AVG(wltp) - 1))::numeric, 1) AS gap_pct
-FROM cars_clean GROUP BY powertrain, reg_year ORDER BY powertrain, reg_year;
+--gap por ano de registo e motor
+select powertrain, reg_year, count(*) as cars,
+    round(cast(100 * (avg(y_real) / avg(wltp) - 1) as numeric), 1) as gap_pct
+from cars_clean group by powertrain, reg_year order by powertrain, reg_year;
 
 
---View para os notebooks de Python
+--view para os notebooks de Python
 DROP VIEW IF EXISTS cars_export;
 
 CREATE VIEW cars_export AS
-SELECT ROUND(distance_km::numeric, 1) AS total_distance_km,
-       ROUND(dist_cd_eng_off_km::numeric, 1) AS dist_cd_eng_off_km,
-       ROUND(dist_cd_eng_on_km::numeric, 1) AS dist_cd_eng_on_km,
-       ROUND(grid_energy_kwh::numeric, 1) AS grid_energy_kwh,
-       electric_range_km, country, reg_year,
-       mk_clean AS mk, cn_key AS cn, model_group,
-       m_kg, ec_cm3, ep_kw,
-       ROUND(power_to_mass::numeric, 5) AS power_to_mass,
-       ft_clean, fm_clean, powertrain,
-       ROUND(wltp::numeric, 4) AS fuel_consumption_wltp,
-       wltp_imputed,
-       ROUND(y_real::numeric, 4) AS y_real,
-       ROUND(delta_y::numeric, 4) AS delta_y
-FROM cars_clean
-ORDER BY vehicle_id;
-SELECT COUNT(*) FROM cars_export;
+select
+round(cast(distance_km as numeric), 1) as total_distance_km,
+round(cast(dist_cd_eng_off_km as numeric), 1) as dist_cd_eng_off_km,
+round(cast(dist_cd_eng_on_km as numeric), 1) as dist_cd_eng_on_km,
+round(cast(grid_energy_kwh as numeric), 1) as grid_energy_kwh,
+electric_range_km, country, reg_year,
+mk_clean as mk, cn_key as cn, model_group,
+m_kg, ec_cm3, ep_kw,
+round(cast(power_to_mass as numeric), 5) as power_to_mass,ft_clean, fm_clean, powertrain,
+round(cast(wltp as numeric), 4) as fuel_consumption_wltp,wltp_imputed,
+round(cast(y_real as numeric), 4) as y_real,
+round(cast(delta_y as numeric), 4) as delta_y
+from cars_clean;
 
---Exportar os dois ficheiros CSV finais
+select count(*) from cars_export;
+
+--exportar os dois ficheiros CSV finais
 COPY (SELECT * FROM cars_export) TO 'C:/Users/Public/2023_Cars_Clean_1.csv' WITH (FORMAT csv, HEADER true);
 COPY (SELECT * FROM cars_by_model) TO 'C:/Users/Public/cars_by_model1.csv' WITH (FORMAT csv, HEADER true);
-
-
