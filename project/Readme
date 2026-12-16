@@ -1,0 +1,43 @@
+# Does It Really Consume That? Real-World Fuel Consumption vs WLTP
+
+Group 5, Intelligent Automation 2026/27, Instituto Superior Técnico.
+Filipe Tavares and João Santos.
+
+In this project we used the 2023 OBFCM data of the European Environment Agency to study how far the official WLTP fuel consumption of new cars is from their real consumption. We cleaned the data in PostgreSQL, predicted the real consumption and the gap to the WLTP value from the technical data of each car with several models from the course (OLS, Ridge, Lasso, GAM, Random Forest, Gradient Boosting and an MLP), and looked at how much the gap of plug-in hybrids depends on how often they are charged.
+
+## Files
+
+- `Data_cleaning.sql`: cleaning of the raw data in PostgreSQL. The same code is also shown in Part 1 of the main notebook.
+- `Main_Notebook.ipynb`: all the Python code, in six parts.
+  - Part 1: the SQL code, for reference.
+  - Part 2: data preparation. Reads the clean CSV, takes a stratified sample of 250,000 cars and creates the cross-validation folds (`cv_fold`), grouped by car model.
+  - Part 3: WLTP baseline, OLS, Ridge and Lasso.
+  - Part 4: GAM, decision tree, Random Forest and Gradient Boosting.
+  - Part 5: neural network (MLP) in PyTorch.
+  - Part 6: analysis of plug-in hybrids and charging.
+
+## Data
+
+The data files are not in this repository because they are too big.
+
+- Raw data: EEA, Real-world CO2 emissions from new cars and vans, raw data, cars, reporting year 2023 (file `2023_Cars_Raw.csv`, about 1.5 GB):
+  https://sdi.eea.europa.eu/webdav/datastore/public/eea_t_real-world-co2-emission_p_2024_v03_r00/
+- `2023_Cars_Clean_1.csv` (6,350,593 cars) and `cars_by_model1.csv` are created by `Data_cleaning.sql`.
+- `cars_sample_250k.csv` (250,000 cars) is created by Part 2 of the main notebook.
+
+## How to run
+
+1. Download `2023_Cars_Raw.csv` from the link above.
+2. In PostgreSQL, run the `CREATE TABLE cars_raw` part at the start of `Data_cleaning.sql` and import the CSV into `cars_raw` with pgAdmin (with header and UTF-8 encoding).
+3. Run the whole `Data_cleaning.sql`. At the end it exports `2023_Cars_Clean_1.csv` and `cars_by_model1.csv` to `C:/Users/Public/`. If needed, change this path in the two `COPY` lines at the end of the script.
+4. Copy `2023_Cars_Clean_1.csv` to the same folder as `Main_Notebook.ipynb`.
+5. Run the notebook from top to bottom, in order. Part 2 saves `cars_sample_250k.csv`, which is used by Parts 3, 4 and 5. Part 6 uses the full clean CSV. Parts 3 and 4 save their tables in a `results/` folder and their figures in a `figures/` folder, and Part 4 reads the results of Part 3 for the final comparison.
+
+The slowest parts are Gradient Boosting, which took about 4 minutes per formulation on our computer, and the neural network. The neural network uses the GPU if there is one.
+
+## Requirements
+
+- PostgreSQL with pgAdmin
+- Python 3 with Jupyter, pandas, numpy, scikit-learn, matplotlib, seaborn and PyTorch
+
+
